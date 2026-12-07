@@ -65,11 +65,10 @@ def predict_station(hits, labels, model, idx):
 
 
 def predict_sector(hits, labels, model_name):
-    nr_samples = 0
     all_X_test, all_y_test, all_raw_preds = [], [], []
     all_preds_hitlevel, all_labels_hitlevel = [], []
     for station in [0, 2, 4]:
-        model = load_model(model_name+f"_{station}.keras")
+        model = load_model(model_name+f"_station{station}.keras")
         hits_station, labels_station = get_station_data_tube(hits, labels, station)
 
         preds, lbls, X_test, preds_raw, y_test = predict_station(hits_station, labels_station, model, station)
@@ -77,117 +76,99 @@ def predict_sector(hits, labels, model_name):
         all_X_test.append(X_test)
         all_y_test.append(y_test)
         all_raw_preds.append(preds_raw)
-        nr_samples = hits_station.shape[0] # since get_station_data can remove a few events
 
         all_preds_hitlevel.append(preds)
         all_labels_hitlevel.append(lbls)
 
-    return all_X_test, all_y_test, all_raw_preds, nr_samples, all_preds_hitlevel, all_labels_hitlevel
+    return all_X_test, all_y_test, all_raw_preds, all_preds_hitlevel, all_labels_hitlevel
 
-def calculate_BR_SE(all_X_test, all_y_test, all_raw_preds, nr_samples): # TODO replace with more concise code !!!! from one of the test files
+
+def _stack_stations(arrays, pad_value):
+    """Stack 3 per-station arrays (N, L_station) into (3, N, L_max).
+    The stations are padded to different lengths by get_station_data_tube,
+    so they have to be re-padded to a common length before np.stack works."""
+    max_len = max(a.shape[1] for a in arrays)
+    out = np.full((len(arrays), arrays[0].shape[0], max_len), pad_value, dtype=float)
+    for i, a in enumerate(arrays):
+        out[i, :, :a.shape[1]] = a
+    return out
+
+
+def purity(sig, bkg):
+    tot = sig + bkg
+    return np.where(tot > 0, sig / np.maximum(tot, 1) * 100, np.nan)
+
+
+def calculate_BR_SE(all_y_test, all_raw_preds, min_hits=3):
+    Y = _stack_stations([np.asarray(y) for y in all_y_test], PADDING_VALUE)   # (3, N, L)
+    P = _stack_stations([np.asarray(p) for p in all_raw_preds], 0.0)          # (3, N, L)
+    n_events = Y.shape[1]
+
+    # ---- quantities that don't depend on the threshold ----
+    is_sig = (Y == 1)
+    is_bkg = (Y == 0)
+    valid = (Y != PADDING_VALUE)
+
+    # Signal event = signal hits present in all 3 stations
+    signal = is_sig.any(axis=2).all(axis=0)                  # (N,)
+    nr_signal_events = int(signal.sum())
+    nr_bckg = n_events - nr_signal_events
+    print(nr_signal_events, nr_bckg, n_events)
+
+    sig_ev = signal[None, :, None]                           # broadcast over (3, N, L)
+
+    # Purity "before": hits inside signal-containing events, per station
+    signal_hits_before = (is_sig & sig_ev).sum(axis=(1, 2))      # (3,)
+    background_hits_before = (is_bkg & sig_ev).sum(axis=(1, 2))  # (3,)
+
     efficiency_scores, rejection_scores = [], []
+
     for thresh in np.arange(0.0, 1.0, 0.01):
-        correct_hits_per_station = np.zeros((nr_samples, 3), dtype=int)
-        fp_per_station = np.zeros((nr_samples, 3), dtype=int)
-        false_positives, all_bckg, all_pos, true_neg = 0, 0, 0, 0
-        event_size_after, event_size_before = 0, 0
-        nr_signal_events = 0
+        pred = P > thresh
 
-        # Purity of selected hits in signal-containing events
-        signal_hits_before     = np.zeros(3, dtype=int)
-        background_hits_before = np.zeros(3, dtype=int)
-        signal_hits_after      = np.zeros(3, dtype=int)
-        background_hits_after  = np.zeros(3, dtype=int)
+        tp = is_sig & pred
+        fp_hits = is_bkg & pred
 
-        for st_ind in [0, 1, 2]:
-            station_x = all_X_test[st_ind]
-            station_y = np.array(all_y_test[st_ind])
-            station_pred = (all_raw_preds[st_ind] > thresh).astype(int)
+        # Event-level SE / BR
+        correct = tp.sum(axis=2)                              # (3, N)
+        fp = fp_hits.sum(axis=2)                              # (3, N)
 
-            # calculating signal purity
-            for event in range(len(station_x)):
-                signal = all(np.any(all_y_test[st][event] == 1) for st in range(3))
-                if signal:
-                    valid = station_y[event] != PADDING_VALUE
-                    # Initial composition of the event
-                    signal_hits_before[st_ind] += np.sum(station_y[event][valid] == 1)
-                    background_hits_before[st_ind] += np.sum(station_y[event][valid] == 0)
-                    # Composition after transformer selection
-                    signal_hits_after[st_ind] += np.sum((station_y[event] == 1) & (station_pred[event] == 1) & valid)
-                    background_hits_after[st_ind] += np.sum((station_y[event] == 0) & (station_pred[event] == 1) & valid)
-            # -------------------------
+        st_ok = (correct >= min_hits) & signal[None, :]       # station reconstructed in a signal event
+        st_fake = (fp >= min_hits) & ~signal[None, :]         # station fake in a background event
 
-            for event in range(len(station_x)):
-                signal = all(np.any(all_y_test[st][event] == 1) for st in range(3))
-                if signal and st_ind == 0:
-                    nr_signal_events += 1
+        n_correct_muons = st_ok.all(axis=0).sum()
+        n_fake_muons = st_fake.all(axis=0).sum()
 
-                correct, fp = 0, 0
-                for i in range(len(station_x[event])):
-                    if station_y[event][i] == PADDING_VALUE:
-                        continue
-                    if station_y[event][i] == 1 and station_pred[event][i] == 1 and signal:
-                        correct += 1
-                    if station_y[event][i] == 0 and station_pred[event][i] == 1 and not signal:
-                        false_positives += 1
-                        fp += 1
-                    elif (station_y[event][i] == 0 and station_pred[event][i] == 0):
-                        true_neg += 1
-                correct_hits_per_station[event, st_ind] = correct
-                fp_per_station[event, st_ind] = fp
-
-            mask = station_y != PADDING_VALUE
-            all_bckg += np.sum((station_y[mask] == 0))
-            all_pos += np.sum((station_pred[mask] == 1))
-
-            event_size_before += np.sum((station_y[mask] < 3))
-            event_size_after += np.sum((station_pred[mask] == 1))
-
-        nr_correctly_reconstructed_muons = np.sum(
-            (correct_hits_per_station[:, 0] >= 3) &
-            (correct_hits_per_station[:, 1] >= 3) &
-            (correct_hits_per_station[:, 2] >= 3)
-        )
-        nr_falsely_reconstructed_muons = np.sum(
-            (fp_per_station[:, 0] >= 3) & (fp_per_station[:, 1] >= 3) & (fp_per_station[:, 2] >= 3)
-        )
-
-        nr_bckg = nr_samples-nr_signal_events
-        print(nr_signal_events, nr_bckg, nr_samples)
-
-        muon_efficiency = (nr_correctly_reconstructed_muons/nr_signal_events)*100
-        bck_rejection = (1-(nr_falsely_reconstructed_muons/nr_bckg))*100
+        muon_efficiency = 100 * n_correct_muons / max(nr_signal_events, 1)
+        bck_rejection = 100 * (1 - n_fake_muons / max(nr_bckg, 1))
         efficiency_scores.append(muon_efficiency)
         rejection_scores.append(bck_rejection)
 
-        print(f"RESULTS FOR THRESHOLD={thresh}")
-        print(f"Muons with at least 3 correctly identified hits per station: {nr_correctly_reconstructed_muons}")
-        print(f"So muon efficiency is {(nr_correctly_reconstructed_muons/nr_signal_events)*100:.2f}%")
-        print(f"Empty events identified as signal: {nr_falsely_reconstructed_muons}")
-        print(f"So background reduction rate: {(1-(nr_falsely_reconstructed_muons/(nr_samples-nr_signal_events)))*100:.2f}%")
-        print(f"Background reduction rate within event: {(true_neg/all_bckg)*100:.2f}% background hits removed")
-        print(f"Around {(false_positives/all_pos)*100:.2f}% of the predicted signal hits are background hits")
-        print(f"Event size reduction: {np.mean((event_size_before-event_size_after)/event_size_before)*100:.2f}% fewer hits")
+        # Purity (signal-containing events only)
+        signal_hits_after = (tp & sig_ev).sum(axis=(1, 2))        # (3,)
+        background_hits_after = (fp_hits & sig_ev).sum(axis=(1, 2))
 
-        def purity(sig, bkg):
-            tot = sig + bkg
-            return np.where(tot > 0, sig / np.maximum(tot, 1) * 100, np.nan)
+        initial_purity = purity(signal_hits_before, background_hits_before)
+        final_purity = purity(signal_hits_after, background_hits_after)
 
-        initial_purity = purity(signal_hits_before, background_hits_before)   # shape (3,)
-        final_purity   = purity(signal_hits_after,  background_hits_after)    # shape (3,)
+        comb_initial = signal_hits_before.sum() / max(signal_hits_before.sum() + background_hits_before.sum(), 1) * 100
+        comb_final = signal_hits_after.sum() / max(signal_hits_after.sum() + background_hits_after.sum(), 1) * 100
 
+        # Bookkeeping
+        print(f"RESULTS FOR THRESHOLD={thresh:.2f}")
+        print(f"Muons with at least {min_hits} correctly identified hits per station: {n_correct_muons}")
+        print(f"So muon efficiency is {muon_efficiency:.2f}%")
+        print(f"Empty events identified as signal: {n_fake_muons}")
+        print(f"So background rejection is {bck_rejection:.2f}%")
         for st_ind, station in enumerate([0, 2, 4]):
             print(f"Station {station}: initial purity {initial_purity[st_ind]:.2f}%, "
-                f"final purity {final_purity[st_ind]:.2f}%")
-
-        # combined value
-        comb_initial = signal_hits_before.sum() / (signal_hits_before.sum() + background_hits_before.sum()) * 100
-        comb_final   = signal_hits_after.sum()  / max(signal_hits_after.sum() + background_hits_after.sum(), 1) * 100
+                  f"final purity {final_purity[st_ind]:.2f}%")
         print(f"Initial sector signal purity: {comb_initial:.2f}%")
         print(f"Final sector signal purity:   {comb_final:.2f}%")
         print()
 
     return efficiency_scores, rejection_scores
+
 
 def style_axis(ax):
     # Ticks on all four sides, pointing inward
@@ -243,6 +224,7 @@ plt.rcParams.update({
     "lines.markersize": 6,
 })
 
+
 def get_model_type():
     if USE_DIST_MASK:
         if USE_LOC_ENC:
@@ -255,6 +237,7 @@ def get_model_type():
         else:
             model_type = "Baseline"
     return model_type
+
 
 def plot_BR_SE(efficiency_scores, rejection_scores):
     model_type = get_model_type()
@@ -286,6 +269,7 @@ def plot_BR_SE(efficiency_scores, rejection_scores):
     fig.tight_layout()
     fig.savefig(f"event_level_roc_{model_type}.png")
     plt.close(fig)
+
 
 def hitlevel_evaluation(all_preds_hitlevel, all_labels_hitlevel):
     model_type = get_model_type()
@@ -344,7 +328,7 @@ if __name__ == "__main__":
     hits = data['layer_tube']
     hits = hits[:,:,:3]
 
-    all_X_test, all_y_test, all_raw_preds, nr_samples, all_preds_hitlevel, all_labels_hitlevel = predict_sector(hits, labels, args.model_name)
-    efficiency_scores, rejection_scores = calculate_BR_SE(all_X_test, all_y_test, all_raw_preds, nr_samples)
+    all_X_test, all_y_test, all_raw_preds, all_preds_hitlevel, all_labels_hitlevel = predict_sector(hits, labels, args.model_name)
+    efficiency_scores, rejection_scores = calculate_BR_SE(all_y_test, all_raw_preds)
     plot_BR_SE(efficiency_scores, rejection_scores)
     hitlevel_evaluation(all_preds_hitlevel, all_labels_hitlevel)
