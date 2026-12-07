@@ -1,5 +1,5 @@
-# Compact Transformers for Muon Hit Filtering
-This repository contains the code associated with the "Compact Transformers for Muon Hit Filtering" paper found here: https://arxiv.org/html/2612.07334v1 
+# Compact Transformers for Signal/Background Classification
+This repository contains the code associated with the "Compact Transformer Models for Muon Hit Filtering" paper found here: https://arxiv.org/html/2612.07334v1 
 It contains: the model definition, its training, and model evaluation for hit-level AUC and event-level background rejection and signal efficiency metrics, as well as the distance-based attention mask as a custom `keras` layer and auxiliary files for obtaining station-level hits from the full sector-level event and a custom hybrid loss implementation.
 
 The reported model from the paper obtains 98% signal efficiency and 99% background rejection at model score threshold of 0.1.
