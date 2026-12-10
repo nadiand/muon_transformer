@@ -11,7 +11,7 @@ Usage:
 `python train.py --data-path DATA_PATH --station-index {0,2,4} [--output-model-name OUTPUT_MODEL_NAME] [--use-dist-mask] [--use-loc-enc]`
 
 Example for a model trained on the inner station hits and utilizing distance-based attention masking:  
-`python train.py --data-path data/train_set.npz --station-index 0 --output-model-name distmask_transformer --use-dist-mask`
+`python train.py --data-path data/sample_dataset.npz --station-index 0 --output-model-name distmask_transformer --use-dist-mask`
 
 ## Evaluation
 Evaluation is done once all 3 models for each station are trained. Use the `src/test.py` script for that.
@@ -20,7 +20,7 @@ Usage:
 `python test.py --data-path DATA_PATH [--model-name MODEL_NAME] [--use-dist-mask] [--use-loc-enc]`
 
 Example for the 3 models trained with both distance masking and location encoding enabled:  
-`python test.py --data-path data/test_set.npz --model-name distmask_locenc_transformer --use-dist-mask --use-loc-enc`
+`python test.py --data-path data/sample_dataset.npz --model-name distmask_locenc_transformer --use-dist-mask --use-loc-enc`
 
 
 # Author
