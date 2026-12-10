@@ -93,8 +93,8 @@ def prepare_data(input_file):
     hits, labels = get_station_data_tube(hits, labels, STATION_INDEX)
 
     # Split into train/val/test
-    X_train_full, X_test, y_train_full, y_test, tdc_train_full, tdc_test = train_test_split(hits, labels, tdc_counts, test_size=0.15, random_state=42)
-    X_train, X_val, y_train, y_val, tdc_train, tdc_val = train_test_split(X_train_full, y_train_full, tdc_train_full, test_size=0.15, random_state=42)
+    X_train_full, X_test, y_train_full, y_test = train_test_split(hits, labels, test_size=0.15, random_state=42)
+    X_train, X_val, y_train, y_val = train_test_split(X_train_full, y_train_full, test_size=0.15, random_state=42)
     print(f"Train shape: {X_train.shape}, {y_train.shape}")
     print(f"Val shape: {X_val.shape}, {y_val.shape}")
 
