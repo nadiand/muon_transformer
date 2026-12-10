@@ -4,6 +4,7 @@ import numpy as np
 import matplotlib.pyplot as plt
 import tensorflow as tf
 from sklearn.metrics import roc_curve, auc
+from sklearn.model_selection import train_test_split
 
 from train import normalize_data, PADDING_VALUE
 from custom_masked_metrics import masked_accuracy, masked_hybrid_loss
@@ -322,13 +323,15 @@ if __name__ == "__main__":
     USE_DIST_MASK = args.use_dist_mask
     USE_LOC_ENC = args.use_loc_enc
 
-    # Load testing data
+    # Load data and take testing set only
     data = np.load(args.data_path, allow_pickle=True)
     labels = data['labels']
     hits = data['layer_tube']
     hits = hits[:,:,:3]
 
-    all_X_test, all_y_test, all_raw_preds, all_preds_hitlevel, all_labels_hitlevel = predict_sector(hits, labels, args.model_name)
+    X_train_full, X_test, y_train_full, y_test = train_test_split(hits, labels, test_size=0.15, random_state=42)
+    
+    all_X_test, all_y_test, all_raw_preds, all_preds_hitlevel, all_labels_hitlevel = predict_sector(X_test, y_test, args.model_name)
     efficiency_scores, rejection_scores = calculate_BR_SE(all_y_test, all_raw_preds)
     plot_BR_SE(efficiency_scores, rejection_scores)
     hitlevel_evaluation(all_preds_hitlevel, all_labels_hitlevel)
